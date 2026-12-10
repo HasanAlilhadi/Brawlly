@@ -304,7 +304,7 @@ Desktop is always landscape. The phone orientation is set with `tools/set_orient
 
 | Platform | Preset | Output | Needs |
 |---|---|---|---|
-| Windows | `Windows Desktop` | `builds/windows/MyGame.exe` (x86_64, one file with the game data embedded) | Nothing extra — exports from macOS too |
+| Windows | `Windows Desktop` | `builds/windows/Brawlly.exe` (x86_64, one file with the game data embedded) | Nothing extra — exports from macOS too |
 | Android | `Android` | `builds/android/<Game>.apk` (arm64) | Android SDK + JDK set in Editor Settings → Export → Android |
 | iOS | `iOS` | `builds/ios/<Game>.xcodeproj` (project only) | Xcode + your Apple Team ID in the iOS preset; `tools/run_ios.sh` builds, signs and launches it on a connected iPhone (free Apple ID works; trust the developer on the phone once) |
 
@@ -312,7 +312,7 @@ Export templates: run `tools/install_export_templates.py` once per Godot version
 iOS; or name platforms, e.g. `tools/install_export_templates.py windows`). It downloads only those templates
 instead of the whole 1.3 GB archive and can resume if interrupted.
 
-Command line: `"$G" --headless --path . --export-release "Windows Desktop" builds/windows/MyGame.exe`.
+Command line: `"$G" --headless --path . --export-release "Windows Desktop" builds/windows/Brawlly.exe`.
 The Windows `.exe` keeps Godot's icon and has no version info (`application/modify_resources` is off because it
 needs `rcedit`). To brand it, install rcedit (Editor Settings → Export → Windows), add an `.ico`, and turn it on.
 

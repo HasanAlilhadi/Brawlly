@@ -85,7 +85,7 @@ by touch index so the joystick and buttons work together with multi-touch.
   that stack must use screen-space `Label3D.offset`, not height, so they hold from every side.
 - Renderer: Forward+ on PC, Mobile on phones (`.mobile` overrides) — keep effects cheap enough for phones.
 - Respect safe areas on phones (`DisplayServer.get_display_safe_area()`).
-- Exports: `Windows Desktop` preset → `builds/windows/MyGame.exe`; Android / iOS presets unchanged.
+- Exports: `Windows Desktop` preset → `builds/windows/Brawlly.exe`; Android / iOS presets unchanged.
 
 ## Game architecture (MyGame)
 
