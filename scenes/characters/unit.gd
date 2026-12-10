@@ -226,6 +226,8 @@ func _ready() -> void:
 	anim.advance(0.0)  # take the idle pose now: a unit spawned paused would otherwise keep the model's rest (T) pose
 	_spawned = true
 	_add_gate_layers()
+	if not _bumps_own_layer():
+		collision_mask &= ~collision_layer  # same-layer neighbours keep apart by steering (`_compute_separation`)
 	if _is_remote():
 		# Other peers only show what the server simulates (the predicted local player still
 		# bumps into trees / houses, see `enable_prediction()`).
@@ -233,6 +235,13 @@ func _ready() -> void:
 		collision_mask = 0
 		if is_dead:
 			_death_visuals()
+
+
+## Virtual: whether this unit's body collides with others on its own physics layer. Monsters and soldiers don't:
+## in a crowd of hundreds, `move_and_slide` against each other was a big share of the host's frame (and wedged
+## crowds); they still bump into heroes, the other side, walls and gates, and spread out by separation steering.
+func _bumps_own_layer() -> bool:
+	return true
 
 
 ## Client: make this (local player's) unit move immediately from local input.
@@ -898,16 +907,25 @@ func find_nearest(groups: Array[StringName], max_range: float, origin: Vector3 =
 		bias: Dictionary = {}) -> Node3D:
 	var best: Node3D = null
 	var best_dist := max_range
+	var tree := get_tree()
 	for group in groups:
 		var extra: float = bias.get(group, 0.0)
-		for node in get_tree().get_nodes_in_group(group):
-			if GameConfig.is_gone(node) or node == self or not GameConfig.is_hostile(self, node):
+		for node in GameConfig.group(tree, group):
+			if not is_instance_valid(node) or node == self:
 				continue
 			var n3 := node as Node3D
-			var d := Vector2(n3.global_position.x - origin.x, n3.global_position.z - origin.z).length() + extra
-			if d < best_dist:
-				best_dist = d
-				best = n3
+			if n3 == null:
+				continue
+			# The distance first (cheap); the dead / hostile checks (property lookups) only for one that would win.
+			var reach := best_dist - extra
+			var dx := n3.global_position.x - origin.x
+			var dz := n3.global_position.z - origin.z
+			if reach <= 0.0 or dx * dx + dz * dz >= reach * reach:
+				continue
+			if GameConfig.is_gone(n3) or not GameConfig.is_hostile(self, n3):
+				continue
+			best_dist = sqrt(dx * dx + dz * dz) + extra
+			best = n3
 	return best
 
 
@@ -972,6 +990,16 @@ func engage(target: Node3D, delta: float, attack: bool = true) -> Vector3:
 		face_now(to)
 		if attack:
 			melee()
+		# In reach but not at its own spot around the target (a band gives each one a spot: they surround it):
+		# step around to it while fighting, facing the target (same-side units don't push each other there). Not in
+		# a huge fight (GameConfig.overloaded): a unit standing still skips its collision work.
+		if target == _slot_target and not GameConfig.overloaded:
+			var spot := target.global_position + Vector3(cos(_slot_angle), 0.0, sin(_slot_angle)) * reach * 0.8
+			var to_spot := spot - global_position
+			to_spot.y = 0.0
+			if to_spot.length() > 0.6:
+				look_override = to
+				return to_spot.normalized() * 0.5 + _separation * 0.5
 		return _separation * 0.5
 	if target != _slot_target:
 		# Pick a spot on the side we're coming from, with some spread.

@@ -125,6 +125,10 @@ var alert_seq: int = 0:
 				_show_alert()
 
 
+func _bumps_own_layer() -> bool:
+	return false  # monsters crowd past each other (separation steering keeps them apart)
+
+
 func _ready() -> void:
 	super()
 	add_to_group(&"enemies")
@@ -456,8 +460,8 @@ func _physics_step_frames() -> int:
 
 func _update_far() -> void:
 	_far_from_heroes = true
-	for node in get_tree().get_nodes_in_group(&"players"):
-		var hero := node as Node3D
+	for node in GameConfig.group(get_tree(), &"players"):
+		var hero := node as Node3D if is_instance_valid(node) else null
 		if hero and Vector2(hero.global_position.x - global_position.x, hero.global_position.z - global_position.z).length() < LOD_FAR:
 			_far_from_heroes = false
 			return
@@ -511,12 +515,12 @@ func _think() -> void:
 func find_weakest(max_range: float) -> Node3D:
 	var best: Node3D = null
 	var best_score := INF
-	for node in get_tree().get_nodes_in_group(&"player_units"):
-		var foe := node as Unit
-		if foe == null or GameConfig.is_gone(foe) or not GameConfig.is_hostile(self, foe):
+	for node in GameConfig.group(get_tree(), &"player_units"):
+		var foe := node as Unit if is_instance_valid(node) else null
+		if foe == null:
 			continue
 		var d := flat_distance_to(foe)
-		if d > max_range:
+		if d > max_range or GameConfig.is_gone(foe) or not GameConfig.is_hostile(self, foe):
 			continue
 		var score := foe.health / maxf(foe.max_health, 1.0) + d * 0.03
 		if score < best_score:
@@ -546,9 +550,9 @@ func clear_line_to(node: Node3D, from: Vector3 = Vector3.INF) -> bool:
 ## Heroes / soldiers hostile to it within `distance`.
 func foes_within(distance: float) -> int:
 	var count := 0
-	for node in get_tree().get_nodes_in_group(&"player_units"):
-		var foe := node as Node3D
-		if not GameConfig.is_gone(foe) and GameConfig.is_hostile(self, foe) and flat_distance_to(foe) < distance:
+	for node in GameConfig.group(get_tree(), &"player_units"):
+		var foe := node as Node3D if is_instance_valid(node) else null
+		if foe and flat_distance_to(foe) < distance and not GameConfig.is_gone(foe) and GameConfig.is_hostile(self, foe):
 			count += 1
 	return count
 

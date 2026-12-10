@@ -86,6 +86,26 @@ static func clamp_to_world(point: Vector3) -> Vector3:
 		clampf(point.z, -world_half, world_half))
 
 
+static var _group_cache: Dictionary = {}
+static var _group_frame: int = -1
+
+
+## The nodes of `group`, one shared list per frame: hundreds of AI units ask for the same groups every frame, and
+## `get_nodes_in_group` builds a new copy for each caller (measured: the biggest AI cost in a horde). Read-only —
+## never change the returned array; nodes in it may have died (or left the group) since: check `is_gone`, and
+## `is_instance_valid` before touching one.
+static func group(tree: SceneTree, name: StringName) -> Array[Node]:
+	var frame := Engine.get_process_frames()
+	if frame != _group_frame:
+		_group_frame = frame
+		_group_cache.clear()
+	var list: Variant = _group_cache.get(name)
+	if list == null:
+		list = tree.get_nodes_in_group(name)
+		_group_cache[name] = list
+	return list
+
+
 ## True when `node` is null, freed, dead or downed (works for units and camps): AI and aim assist
 ## ignore it. Untyped on purpose: a typed parameter would error when passed a freed object.
 static func is_gone(node: Variant) -> bool:

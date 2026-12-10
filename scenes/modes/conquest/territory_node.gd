@@ -540,14 +540,13 @@ func contested() -> bool:
 func _teams_inside() -> Dictionary:
 	var teams := {}
 	var r := radius()
-	for node in get_tree().get_nodes_in_group(&"player_units"):
-		var unit := node as Unit
+	for node in GameConfig.group(get_tree(), &"player_units"):
+		var unit := node as Unit if is_instance_valid(node) else null
+		if unit == null or not _in_ring(unit, r):
+			continue  # the distance first (cheap)
 		if GameConfig.is_gone(unit) or unit.team_id < 0 or unit.is_in_group(&"caravans"):
 			continue  # pack animals don't take or hold places
-		var offset := unit.global_position - global_position
-		offset.y = 0.0
-		if offset.length() < r:
-			teams[unit.team_id] = teams.get(unit.team_id, 0) + 1
+		teams[unit.team_id] = teams.get(unit.team_id, 0) + 1
 	return teams
 
 
@@ -562,13 +561,11 @@ func _update_lord() -> bool:
 	var guarded := false
 	var newcomer := 0
 	var r := radius()
-	for node in get_tree().get_nodes_in_group(&"player_units"):
-		var unit := node as Unit
+	for node in GameConfig.group(get_tree(), &"player_units"):
+		var unit := node as Unit if is_instance_valid(node) else null
+		if unit == null or not _in_ring(unit, r):
+			continue  # the distance first (cheap)
 		if GameConfig.is_gone(unit) or unit.team_id != owner_team or unit.is_in_group(&"caravans"):
-			continue
-		var offset := unit.global_position - global_position
-		offset.y = 0.0
-		if offset.length() >= r:
 			continue
 		if lord != 0 and unit.owner_peer == lord:
 			guarded = true
@@ -654,15 +651,18 @@ func withdraw(player: Player) -> int:
 func _demons_inside() -> Array[Node]:
 	var found: Array[Node] = []
 	var r := radius()
-	for node in get_tree().get_nodes_in_group(&"active_enemies"):
-		var enemy := node as Enemy
-		if enemy == null or GameConfig.is_gone(enemy):
-			continue
-		var offset := enemy.global_position - global_position
-		offset.y = 0.0
-		if offset.length() < r:
+	for node in GameConfig.group(get_tree(), &"active_enemies"):
+		var enemy := node as Enemy if is_instance_valid(node) else null
+		if enemy and _in_ring(enemy, r) and not GameConfig.is_gone(enemy):
 			found.append(enemy)
 	return found
+
+
+## `node` stands within `r` of the place's middle (flat).
+func _in_ring(node: Node3D, r: float) -> bool:
+	var dx := node.global_position.x - global_position.x
+	var dz := node.global_position.z - global_position.z
+	return dx * dx + dz * dz < r * r
 
 
 ## Server: a raid took the place back; the raiders are its new garrison (kill them to free it again).
@@ -750,11 +750,9 @@ func _spawn_some() -> void:
 ## A hero or soldier near the ring, or one of the garrison busy fighting / walking back.
 func _guards_needed() -> bool:
 	var reach := radius() + GARRISON_WAKE
-	for node in get_tree().get_nodes_in_group(&"player_units"):
-		var unit := node as Node3D
-		if GameConfig.is_gone(unit):
-			continue
-		if Vector2(unit.global_position.x - global_position.x, unit.global_position.z - global_position.z).length() < reach:
+	for node in GameConfig.group(get_tree(), &"player_units"):
+		var unit := node as Node3D if is_instance_valid(node) else null
+		if unit and _in_ring(unit, reach) and not GameConfig.is_gone(unit):
 			return true
 	for guard in _guards:
 		if not GameConfig.is_gone(guard) and (guard as Enemy).is_busy():

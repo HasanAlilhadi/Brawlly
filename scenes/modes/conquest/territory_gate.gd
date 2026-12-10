@@ -77,12 +77,18 @@ func _should_shut() -> bool:
 ## keep it shut — the holder's soldiers must be able to get out and fight them.
 func _friend_waiting() -> bool:
 	var infested := territory.state == TerritoryNode.State.INFESTED
-	for node in get_tree().get_nodes_in_group(&"active_enemies" if infested else &"player_units"):
-		var unit := node as Node3D
+	var range_sq := OPEN_RANGE * OPEN_RANGE
+	for node in GameConfig.group(get_tree(), &"active_enemies" if infested else &"player_units"):
+		var unit := node as Node3D if is_instance_valid(node) else null
+		if unit == null:
+			continue
+		var dx := unit.global_position.x - global_position.x
+		var dz := unit.global_position.z - global_position.z
+		if dx * dx + dz * dz >= range_sq:
+			continue  # the distance first (cheap), the property lookups only for one near
 		if GameConfig.is_gone(unit) or (not infested and unit.get("team_id") != territory.owner_team):
 			continue
-		if Vector2(unit.global_position.x - global_position.x, unit.global_position.z - global_position.z).length() < OPEN_RANGE:
-			return true
+		return true
 	return false
 
 

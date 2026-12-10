@@ -21,24 +21,39 @@ var _hide_timer: float = 0.0
 func _ready() -> void:
 	_make_quad(Color(0, 0, 0, 0.65), Vector2(width + 0.05, height + 0.05), 0)
 	_fill = _make_quad(fill_color, Vector2(width, height), 1)
-	visible = not hide_when_full
+	_show(not hide_when_full)
 
 
 func set_ratio(ratio: float) -> void:
 	_ratio = clampf(ratio, 0.0, 1.0)
-	visible = _ratio < 1.0 or not hide_when_full
 	_hide_timer = auto_hide_delay
+	_show(_ratio < 1.0 or not hide_when_full)
 	if _fill:
 		_fill.scale.x = maxf(_ratio, 0.001)
 		_fill.position.x = -width * (1.0 - _ratio) * 0.5
 
 
+## Only a shown bar runs `_process` (a big battle has hundreds of bars, nearly all hidden).
+func _show(shown: bool) -> void:
+	visible = shown
+	set_process(shown)
+	if shown and is_inside_tree():
+		_face_camera()
+
+
 func _process(delta: float) -> void:
+	if not visible:  # hidden from outside (hide())
+		set_process(false)
+		return
 	if auto_hide_delay > 0.0:
 		_hide_timer -= delta
 		if _hide_timer <= 0.0:
-			visible = false
+			_show(false)
 			return
+	_face_camera()
+
+
+func _face_camera() -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera:
 		global_basis = camera.global_basis

@@ -179,6 +179,10 @@ func _forget_followers() -> void:
 			(player as Player).forget_followers()
 
 
+func _bumps_own_layer() -> bool:
+	return false  # an army walks through itself (separation steering keeps the formation apart)
+
+
 func _ready() -> void:
 	_forget_followers()
 	_apply_weapon_stats()
@@ -605,11 +609,11 @@ func _net_heal_fx(path: NodePath) -> void:
 func _find_patient() -> Unit:
 	var best: Unit = null
 	var best_share := 0.97
-	for node in get_tree().get_nodes_in_group(&"player_units"):
-		var unit := node as Unit
-		if unit == null or GameConfig.is_gone(unit) or unit.team_id != team_id or unit.max_health <= 0.0:
+	for node in GameConfig.group(get_tree(), &"player_units"):
+		var unit := node as Unit if is_instance_valid(node) else null
+		if unit == null or unit.team_id != team_id or flat_distance_to(unit) > HEAL_SIGHT:
 			continue
-		if flat_distance_to(unit) > HEAL_SIGHT:
+		if GameConfig.is_gone(unit) or unit.max_health <= 0.0:
 			continue
 		var share := unit.health / unit.max_health
 		if unit == leader:
@@ -814,8 +818,8 @@ func _best_enemy(origin: Vector3, max_range: float) -> Node3D:
 	var best: Node3D = null
 	var best_score := INF
 	for group in TARGET_GROUPS:
-		for node in get_tree().get_nodes_in_group(group):
-			var enemy := node as Node3D
+		for node in GameConfig.group(get_tree(), group):
+			var enemy := node as Node3D if is_instance_valid(node) else null
 			if enemy == null or enemy == self:
 				continue
 			var dx := enemy.global_position.x - origin.x
