@@ -55,6 +55,19 @@ const INFO: Dictionary = {
 			"boss": "malakor", "strength": 1.5},
 }
 const SPECIALTY_NAMES: PackedStringArray = ["", "Iron City", "Lumber City", "Farm City"]
+## Every place has its own size (`place_size`, from the match seed: ConquestMode._plan_sizes; Citadels and the Lair are
+## always MEDIUM): a small hamlet is quick to take and gives little, a large one is a fortress worth holding.
+## SIZE_REACH: its ring, walls and supply range × this. SIZE_AMOUNT: everything counted × this — garrison, gate
+## health, capture time, production, store room, barracks (people and room), army cap, upgrade prices.
+enum Size { SMALL, MEDIUM, LARGE }
+const SIZE_NAMES: PackedStringArray = ["Small", "", "Large"]
+const SIZE_REACH: Array[float] = [0.8, 1.0, 1.3]
+const SIZE_AMOUNT: Array[float] = [0.7, 1.0, 1.45]
+## INFO keys that grow with the ring / with the amounts (whole numbers stay whole).
+const REACH_KEYS: Array[String] = ["radius", "supply", "walls"]
+const AMOUNT_KEYS: Array[String] = ["guards", "capture", "gate", "cap", "pool", "pool_cap"]
+## INFO rows by kind and size (made once: `info()`).
+static var _sized: Dictionary = {}
 ## Per zone (0 = the Lair ... 6 = the corners): gate health share (0 = no walls, houses instead), production
 ## share, demon strength, garrison size share, capture time share, extra wave rows for the garrison.
 const ZONE_WALLS: Array[float] = [1.0, 0.0, 0.35, 0.55, 0.75, 1.0, 1.3]
@@ -120,6 +133,8 @@ const GARRISON_RANGE: float = 70.0
 const SPAWN_PER_FRAME: int = 1
 ## Seconds between label text updates.
 const LABEL_REFRESH: float = 0.25
+## Who stands in the ring (capturing, taking back) is looked at this often (s), not every frame.
+const CAPTURE_STEP: float = 0.2
 ## The garrison sleeps (no AI, not targeted) while no hero or soldier is within this distance of the ring and none
 ## of it is fighting, like a far warband.
 const GARRISON_WAKE: float = 50.0
@@ -179,6 +194,8 @@ var treasury: int = 0
 var lord: int = 0
 ## Its place in ConquestMode.territories (set when built).
 var index: int = -1
+## Small / medium / large (Size; every peer, before the tree, from the plan): see SIZE_REACH / SIZE_AMOUNT.
+var place_size: int = Size.MEDIUM
 ## Couriers at home / in all (server; peers get them with the logistics tick), and where its goods go.
 var couriers: int = 1
 var courier_total: int = 1
@@ -200,13 +217,33 @@ var _guards_awake: bool = true
 var _sync_timer: float = 0.0
 var _check_timer: float = 0.0
 var _label_timer: float = randf() * 0.25
+## Server: time since this place last looked at who stands in its ring (`_update_capture`, every CAPTURE_STEP s).
+var _capture_wait: float = randf() * CAPTURE_STEP
 var _material: StandardMaterial3D
 var _flag_material: StandardMaterial3D
 var _label: Label3D
 
 
+## Its kind's row, sized (`place_size`): read every number of a place from here, never from INFO.
 func info() -> Dictionary:
-	return INFO[kind]
+	if place_size == Size.MEDIUM:
+		return INFO[kind]
+	var key := kind * 8 + place_size
+	if not _sized.has(key):
+		var row: Dictionary = INFO[kind].duplicate()
+		for name: String in REACH_KEYS:
+			if row.has(name):
+				row[name] = roundi(row[name] * SIZE_REACH[place_size]) if row[name] is int else row[name] * SIZE_REACH[place_size]
+		for name: String in AMOUNT_KEYS:
+			if row.has(name):
+				row[name] = roundi(row[name] * SIZE_AMOUNT[place_size]) if row[name] is int else row[name] * SIZE_AMOUNT[place_size]
+		_sized[key] = row
+	return _sized[key]
+
+
+## "Large Iron City", "Small Village", "Outpost".
+func full_name() -> String:
+	return (SIZE_NAMES[place_size] + " " + kind_name()).strip_edges()
 
 
 func radius() -> float:
@@ -224,7 +261,7 @@ func output() -> Dictionary:
 			&"gold": int(info().get("gold", 0))}
 	for key in SPECIALTY_OUTPUT[specialty]:
 		made[StringName(key)] += int(SPECIALTY_OUTPUT[specialty][key])
-	var boost := 1.0 + WORKSHOP_BONUS * upgrades[UP_WORKSHOPS]
+	var boost := (1.0 + WORKSHOP_BONUS * upgrades[UP_WORKSHOPS]) * SIZE_AMOUNT[place_size]
 	for key in made:
 		made[key] = roundi(made[key] * ZONE_OUTPUT[zone] * boost)
 	return made
@@ -246,12 +283,12 @@ func can_upgrade(i: int) -> bool:
 ## Gold (from this place's treasury) for the next level of upgrade `i`; bigger places cost more.
 func upgrade_cost(i: int) -> int:
 	var level := clampi(upgrades[i], 0, UPGRADE_MAX - 1)
-	return roundi(UPGRADE_COST[level] * UPGRADE_KIND_COST[kind])
+	return roundi(UPGRADE_COST[level] * UPGRADE_KIND_COST[kind] * SIZE_AMOUNT[place_size])
 
 
 ## Most food / weapons its store holds (Storehouse).
 func store_cap() -> int:
-	return roundi(STORE_CAP * (1.0 + STOREHOUSE_BONUS * upgrades[UP_STOREHOUSE]))
+	return roundi(STORE_CAP * SIZE_AMOUNT[place_size] * (1.0 + STOREHOUSE_BONUS * upgrades[UP_STOREHOUSE]))
 
 
 ## People armed with the trained class a logistics tick (Barracks).
@@ -451,7 +488,10 @@ func _process(delta: float) -> void:
 		State.INFESTED:
 			changed = _update_infested(delta)
 		State.NEUTRAL, State.OWNED:
-			changed = _update_capture(delta)
+			_capture_wait += delta
+			if _capture_wait >= CAPTURE_STEP:  # who stands in the ring: a few times a second, not every frame
+				changed = _update_capture(_capture_wait)
+				_capture_wait = 0.0
 			if state == State.OWNED:
 				_lord_timer -= delta
 				if _lord_timer <= 0.0:
@@ -502,12 +542,12 @@ func _hero_within(distance: float) -> bool:
 ## Exactly one faction (not the owner) in the ring, nobody of the owner's, the gate down: the banner rises.
 ## Demons (a raid) in a held ring with nobody of the owner's and no standing gate take it back the same way.
 func _update_capture(delta: float) -> bool:
-	var inside := _teams_inside()
+	var inside := _ring_census()
 	var taker := -1
 	var open := gate == null or gate.is_broken()
 	if inside.size() == 1 and not inside.has(owner_team) and open:
 		taker = inside.keys()[0]
-	elif inside.is_empty() and state == State.OWNED and open and kind != Kind.CITADEL and not _demons_inside().is_empty():
+	elif inside.is_empty() and state == State.OWNED and open and kind != Kind.CITADEL and _demons_near():
 		taker = DEMONS  # a faction's Citadel never falls to demons (its gate can be broken)
 	var before := progress
 	var before_capturer := capturer
@@ -536,17 +576,29 @@ func contested() -> bool:
 	return not inside.is_empty()
 
 
-## Factions with a standing hero or soldier inside the ring (team -> count).
+## `_teams_inside()` for the capture check, which runs all the time: from the commanders' census (BattleBrain: one
+## grid of everybody, a cycle old at most) — every place walking over every unit, every frame, was a frame cost that
+## grew with the places held × the armies. No fresh census: the exact look.
+func _ring_census() -> Dictionary:
+	var brain := BattleBrain.current
+	if brain and brain.has_census():
+		return brain.factions_near(global_position, radius())
+	return _teams_inside()
+
+
+## Factions with a standing hero or soldier inside the ring right now (team -> count): a walk over every hero and
+## soldier — for what is asked once a second or less (the guard countdown, gate repairs).
 func _teams_inside() -> Dictionary:
 	var teams := {}
 	var r := radius()
-	for node in GameConfig.group(get_tree(), &"player_units"):
-		var unit := node as Unit if is_instance_valid(node) else null
-		if unit == null or not _in_ring(unit, r):
-			continue  # the distance first (cheap)
+	for node in get_tree().get_nodes_in_group(&"player_units"):
+		var unit := node as Unit
 		if GameConfig.is_gone(unit) or unit.team_id < 0 or unit.is_in_group(&"caravans"):
 			continue  # pack animals don't take or hold places
-		teams[unit.team_id] = teams.get(unit.team_id, 0) + 1
+		var offset := unit.global_position - global_position
+		offset.y = 0.0
+		if offset.length() < r:
+			teams[unit.team_id] = teams.get(unit.team_id, 0) + 1
 	return teams
 
 
@@ -561,11 +613,13 @@ func _update_lord() -> bool:
 	var guarded := false
 	var newcomer := 0
 	var r := radius()
-	for node in GameConfig.group(get_tree(), &"player_units"):
-		var unit := node as Unit if is_instance_valid(node) else null
-		if unit == null or not _in_ring(unit, r):
-			continue  # the distance first (cheap)
+	for node in get_tree().get_nodes_in_group(&"player_units"):
+		var unit := node as Unit
 		if GameConfig.is_gone(unit) or unit.team_id != owner_team or unit.is_in_group(&"caravans"):
+			continue
+		var offset := unit.global_position - global_position
+		offset.y = 0.0
+		if offset.length() >= r:
 			continue
 		if lord != 0 and unit.owner_peer == lord:
 			guarded = true
@@ -647,22 +701,27 @@ func withdraw(player: Player) -> int:
 	return taken
 
 
+## Whether a living (awake) demon stands in the ring.
+func _demons_near() -> bool:
+	var brain := BattleBrain.current
+	if brain and brain.has_census():
+		return brain.monsters_near(global_position, radius())
+	return not _demons_inside().is_empty()
+
+
 ## Living demons standing in the ring.
 func _demons_inside() -> Array[Node]:
 	var found: Array[Node] = []
 	var r := radius()
-	for node in GameConfig.group(get_tree(), &"active_enemies"):
-		var enemy := node as Enemy if is_instance_valid(node) else null
-		if enemy and _in_ring(enemy, r) and not GameConfig.is_gone(enemy):
+	for node in get_tree().get_nodes_in_group(&"active_enemies"):
+		var enemy := node as Enemy
+		if enemy == null or GameConfig.is_gone(enemy):
+			continue
+		var offset := enemy.global_position - global_position
+		offset.y = 0.0
+		if offset.length() < r:
 			found.append(enemy)
 	return found
-
-
-## `node` stands within `r` of the place's middle (flat).
-func _in_ring(node: Node3D, r: float) -> bool:
-	var dx := node.global_position.x - global_position.x
-	var dz := node.global_position.z - global_position.z
-	return dx * dx + dz * dz < r * r
 
 
 ## Server: a raid took the place back; the raiders are its new garrison (kill them to free it again).
@@ -750,10 +809,17 @@ func _spawn_some() -> void:
 ## A hero or soldier near the ring, or one of the garrison busy fighting / walking back.
 func _guards_needed() -> bool:
 	var reach := radius() + GARRISON_WAKE
-	for node in GameConfig.group(get_tree(), &"player_units"):
-		var unit := node as Node3D if is_instance_valid(node) else null
-		if unit and _in_ring(unit, reach) and not GameConfig.is_gone(unit):
+	var brain := BattleBrain.current
+	if brain and brain.has_census():
+		if brain.friends_near(global_position, reach):
 			return true
+	else:
+		for node in get_tree().get_nodes_in_group(&"player_units"):
+			var unit := node as Node3D
+			if GameConfig.is_gone(unit):
+				continue
+			if Vector2(unit.global_position.x - global_position.x, unit.global_position.z - global_position.z).length() < reach:
+				return true
 	for guard in _guards:
 		if not GameConfig.is_gone(guard) and (guard as Enemy).is_busy():
 			return true
@@ -806,7 +872,7 @@ func color() -> Color:
 
 
 func _label_text() -> String:
-	var text := "%s\n%s · Zone %d" % [display_name, kind_name(), zone]
+	var text := "%s\n%s · Zone %d" % [display_name, full_name(), zone]
 	if capturer == DEMONS and progress > 0.0:
 		text += "  DEMONS %d%%" % roundi(progress * 100.0)
 	elif capturer >= 0 and progress > 0.0:
